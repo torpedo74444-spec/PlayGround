@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#17131c"><link rel="icon" href="data:,"><title>LAST CALL: Stone & Steam</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#17131c;color:#fff;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}body{display:grid;place-items:center}#frame{position:relative;width:min(100vw,177.78vh);height:min(100vh,56.25vw);background:#201921;overflow:hidden;box-shadow:0 0 90px #07060a}canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}#touch{position:absolute;inset:auto 0 12px;display:none;justify-content:space-between;padding:0 14px;pointer-events:none}.cluster{display:flex;gap:8px;align-items:end}.tbtn{pointer-events:auto;border:2px solid #fff8;background:#211e2cbb;color:white;width:54px;height:54px;border-radius:12px;font: bold 18px monospace;box-shadow:0 4px #08070b;touch-action:none}.tbtn:active,.tbtn.down{transform:translateY(3px);box-shadow:0 1px #08070b;background:#ad5535}.tbtn.small{width:45px;height:45px;font-size:13px}.tbtn.jump{width:68px;height:68px;background:#a54735d9} @media(pointer:coarse){#touch{display:flex}}
+</style>
+</head><body><main id="frame"><canvas id="game" width="480" height="270" aria-label="Last Call: Stone and Steam pixel platform game"></canvas><div id="touch"><div class="cluster"><button class="tbtn" data-key="left">◀</button><button class="tbtn" data-key="right">▶</button></div><div class="cluster"><button class="tbtn small" data-key="special">✦</button><button class="tbtn small" data-key="attack">刀</button><button class="tbtn small" data-key="interact">E</button><button class="tbtn small" data-key="bomb">Q</button><button class="tbtn jump" data-key="jump">JUMP</button></div></div></main>
+<script>
+'use strict';
+const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+const W=480,H=270,GROUND=224,worldW=3180;let state='title',last=0,cam=0,shake=0,toast='',toastTime=0,shopOpen=false,gameTime=0,running=false;
+const keys={left:false,right:false,jump:false,attack:false,special:false,bomb:false,interact:false};let pressed={};
+const player={x:54,y:GROUND-28,w:15,h:27,vx:0,vy:0,face:1,onGround:false,jumps:0,hp:5,maxHp:5,coins:0,katana:1,specials:0,bombs:0,attackT:0,specialT:0,invuln:0,dead:false};
+const pits=[[360,416],[670,740],[1030,1100],[1435,1505],[1745,1815],[2170,2240],[2505,2575],[2870,2940]];const platforms=[];let floorStart=0;for(const pit of pits){platforms.push({x:floorStart,y:GROUND,w:pit[0]-floorStart,h:60});floorStart=pit[1]}platforms.push({x:floorStart,y:GROUND,w:worldW-floorStart,h:60});
+for(const p of [[260,183,70],[405,158,76],[575,184,85],[750,164,92],[960,185,90],[1120,155,100],[1350,184,95],[1520,153,95],[1740,182,110],[1930,157,92],[2170,182,105],[2390,150,100],[2610,180,120],[2840,158,100]])platforms.push({x:p[0],y:p[1],w:p[2],h:9});
+const shops=[{x:835,used:false},{x:1875,used:false}];
+const enemies=[];function addEnemy(x,type='crawler',level=0){enemies.push({x,y:GROUND-21,w:type==='brute'?23:18,h:type==='brute'?23:19,vx:0,hp:type==='brute'?4+level:2+level,level,type,dir:Math.random()<.5?-1:1,hit:0,alive:true,attackCd:0,home:x})}
+for(const x of [190,335,480,665,875,1035,1210,1430,1630,1800,2040,2260,2490,2750,2970])addEnemy(x,x>1100&&x%2?'brute':'crawler',x>1100?1:0);
+const boss={x:3065,y:GROUND-53,w:43,h:53,hp:34,maxHp:34,alive:true,dir:-1,attackCd:1.5,hit:0,phase:0};
+const particles=[];const drops=[];
+const rnd=(a,b)=>a+Math.random()*(b-a),clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+function say(s){toast=s;toastTime=2.3}
+function startGame(){state='play';shopOpen=false;cam=0;say('Find the service bell. Make your own luck.');if(!running){running=true;last=0;requestAnimationFrame(loop)}}
+function reset(){Object.assign(player,{x:54,y:GROUND-28,vx:0,vy:0,face:1,hp:5,maxHp:5,coins:0,katana:1,specials:0,bombs:0,attackT:0,specialT:0,invuln:0,dead:false});enemies.forEach(e=>{e.alive=true;e.hp=e.type==='brute'?4+(e.level||0):2+(e.level||0);e.x=e.home;e.hit=0});boss.alive=true;boss.hp=boss.maxHp;shops.forEach(s=>s.used=false);drops.length=0;particles.length=0;startGame()}
+const keyMap={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',Space:'jump',ArrowUp:'jump',KeyW:'jump',KeyJ:'attack',KeyX:'attack',KeyK:'special',KeyC:'special',KeyQ:'bomb',KeyE:'interact',Escape:'pause',Enter:'start'};
+addEventListener('keydown',e=>{const k=keyMap[e.code];if(k){e.preventDefault();if(!keys[k])pressed[k]=true;keys[k]=true;if(k==='start'){if(state==='dead'||state==='win')reset();else if(state==='title')startGame();}if(k==='pause'&&state==='play'&&!shopOpen){state='pause'}else if(k==='pause'&&state==='pause')state='play'}});
+addEventListener('keyup',e=>{const k=keyMap[e.code];if(k)keys[k]=false});
+document.querySelectorAll('.tbtn').forEach(b=>{const k=b.dataset.key;const down=e=>{e.preventDefault();keys[k]=true;pressed[k]=true;b.classList.add('down')},up=e=>{e.preventDefault();keys[k]=false;b.classList.remove('down')};b.addEventListener('pointerdown',down);['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,up))});
+canvas.addEventListener('pointerdown',e=>{if(state==='title'||state==='win'||state==='dead'){if(state==='dead'||state==='win')reset();else startGame()}else if(shopOpen){const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height;buyClick(x,y)}});
+function buyClick(x,y){if(y>208){shopOpen=false;return}if(y>125&&y<193){if(x<177)buyUpgrade();else if(x<304)buySpecial();else buyBomb()}}
+function buyUpgrade(){if(player.coins>=20+player.katana*12){player.coins-=20+player.katana*12;player.katana++;say('The blade sings. +damage!')}else say('Not enough coins.');}
+function buySpecial(){if(player.coins>=24){player.coins-=24;player.specials++;say('Arc burst added to your kit.')}else say('Not enough coins.')}
+function buyBomb(){if(player.coins>=12){player.coins-=12;player.bombs++;say('Bomb packed.')}else say('Not enough coins.')}
+function particlesAt(x,y,color,n=8){for(let i=0;i<n;i++)particles.push({x,y,vx:rnd(-95,95),vy:rnd(-150,25),life:rnd(.2,.6),max:.6,color,size:Math.random()<.5?2:3})}
+function dropCoin(x,y,n=1){for(let i=0;i<n;i++)drops.push({x:x+rnd(-5,5),y:y-5,vx:rnd(-35,35),vy:-rnd(70,130),life:20,coin:true})}
+function killEnemy(e){e.alive=false;particlesAt(e.x+e.w/2,e.y+e.h/2,e.level?'#ff743f':'#a8b8b2',12);dropCoin(e.x+e.w/2,e.y,e.type==='brute'?4:2);say('+'+(e.type==='brute'?4:2)+' G');}
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))}
+function line(x1,y1,x2,y2,c,w=1){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(Math.round(x1),Math.round(y1));ctx.lineTo(Math.round(x2),Math.round(y2));ctx.stroke()}
+function text(s,x,y,size=8,color='#f5e8ce',align='left'){ctx.fillStyle=color;ctx.font=`${size}px monospace`;ctx.textAlign=align;ctx.fillText(s,x,y);ctx.textAlign='left'}
+function update(dt){gameTime+=dt;shake=Math.max(0,shake-dt*20);if(toastTime>0)toastTime-=dt;if(state!=='play')return;if(shopOpen){if(pressed.interact||pressed.jump){shopOpen=false}return}
+const accel=keys.left?-1:keys.right?1:0;player.vx+=accel*620*dt;player.vx*=accel?.82:.74;player.vx=clamp(player.vx,-115,115);if(accel)player.face=accel;
+if(pressed.jump&&player.jumps<2){player.vy=player.jumps===0?-238:-210;player.jumps++;player.onGround=false;particlesAt(player.x+player.w/2,player.y+player.h,'#e9c88b',4)}
+if(pressed.attack&&player.attackT<=0){player.attackT=.23;const reach=player.katana>=4?40:32;let hits=0;for(const e of enemies)if(e.alive&&Math.abs((e.x+e.w/2)-(player.x+player.w/2))<reach&&Math.abs(e.y-player.y)<34&&Math.sign((e.x+e.w/2)-(player.x+player.w/2))===player.face){e.hp-=player.katana;e.hit=.16;e.x+=player.face*9;hits++;if(e.hp<=0)killEnemy(e)}if(boss.alive&&Math.abs(boss.x+boss.w/2-(player.x+player.w/2))<reach+9&&Math.abs(boss.y-player.y)<50&&Math.sign(boss.x+boss.w/2-(player.x+player.w/2))===player.face){boss.hp-=player.katana;boss.hit=.16;boss.x+=player.face*4;hits++;if(boss.hp<=0)defeatBoss()}if(hits){shake=2;particlesAt(player.x+player.w/2+player.face*18,player.y+12,'#fff0b0',5)}}
+if(pressed.special&&player.specialT<=0&&player.specials>0){player.specials--;player.specialT=1.1;shake=7;particlesAt(player.x+player.w/2,player.y+player.h/2,'#9be9ff',38);for(const e of enemies)if(e.alive&&Math.hypot(e.x+e.w/2-(player.x+7),e.y+e.h/2-(player.y+13))<88){e.hp-=4+player.katana;if(e.hp<=0)killEnemy(e);else e.hit=.2}if(boss.alive&&Math.hypot(boss.x+22-player.x-7,boss.y+26-player.y-13)<100){boss.hp-=7+player.katana;boss.hit=.3;if(boss.hp<=0)defeatBoss()}say('MOON-CLEAVE!')}
+if(pressed.bomb&&player.bombs>0){player.bombs--;const bx=player.x+player.face*18;drops.push({x:bx,y:player.y+8,vx:player.face*115,vy:-80,life:1.2,bomb:true});say('Bomb away!')}
+player.attackT=Math.max(0,player.attackT-dt);player.specialT=Math.max(0,player.specialT-dt);player.invuln=Math.max(0,player.invuln-dt);
+player.vy+=640*dt;const oldY=player.y;player.y+=player.vy*dt;player.x=clamp(player.x+player.vx*dt,0,worldW-player.w);player.onGround=false;for(const p of platforms)if(player.x+player.w>p.x&&player.x<p.x+p.w&&oldY+player.h<=p.y+3&&player.y+player.h>=p.y&&player.vy>=0){player.y=p.y-player.h;player.vy=0;player.onGround=true;player.jumps=0}
+if(player.y>H+30){player.hp=0;state='dead'}
+// Enemies hunt inside a short leash; lava creatures move faster.
+for(const e of enemies)if(e.alive){e.hit=Math.max(0,e.hit-dt);e.attackCd-=dt;const dx=player.x-e.x;if(Math.abs(dx)<120){e.dir=Math.sign(dx)||e.dir;e.x+=e.dir*(e.level?28:20)*dt}else e.x+=Math.sin(gameTime*1.6+e.home)*8*dt;e.x=clamp(e.x,e.home-54,e.home+54);if(Math.abs(dx)<20&&Math.abs(player.y-e.y)<25&&e.attackCd<=0){hurt(1);e.attackCd=1.1}}
+if(boss.alive){boss.hit=Math.max(0,boss.hit-dt);boss.attackCd-=dt;const dx=player.x-boss.x;boss.dir=Math.sign(dx)||boss.dir;if(Math.abs(dx)<210)boss.x+=boss.dir*(boss.hp<boss.maxHp/2?34:22)*dt;boss.x=clamp(boss.x,2985,worldW-48);if(boss.attackCd<=0){boss.attackCd=boss.hp<boss.maxHp/2?1.2:1.8;if(Math.abs(dx)<130){hurt(1);player.vx=boss.dir*145;player.vy=-135;shake=5}else{particlesAt(boss.x+boss.w/2,boss.y+boss.h-4,'#e66c37',14)}}}
+for(let i=drops.length-1;i>=0;i--){const d=drops[i];d.life-=dt;if(d.bomb){d.vy+=240*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;if(d.life<=0){particlesAt(d.x,d.y,'#ffb44c',24);for(const e of enemies)if(e.alive&&Math.hypot(e.x-d.x,e.y-d.y)<70){e.hp-=5;if(e.hp<=0)killEnemy(e)}if(boss.alive&&Math.hypot(boss.x-d.x,boss.y-d.y)<80){boss.hp-=5;if(boss.hp<=0)defeatBoss()}drops.splice(i,1)}continue}d.vy+=220*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;if(d.y>GROUND-5){d.y=GROUND-5;d.vy=-Math.abs(d.vy)*.38}if(Math.hypot(d.x-(player.x+7),d.y-(player.y+14))<20){player.coins++;particlesAt(d.x,d.y,'#ffe27b',3);drops.splice(i,1)}else if(d.life<=0)drops.splice(i,1)}
+for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=220*dt;if(p.life<=0)particles.splice(i,1)}
+if(keys.interact&&pressed.interact){const shop=shops.find(s=>!s.used&&Math.abs(player.x-s.x)<50);if(shop){shopOpen=true;say('')}else if(Math.abs(player.x-800)<35||Math.abs(player.x-1840)<35)say('A bell rings somewhere. Keep moving.')}
+cam=clamp(player.x-150,0,worldW-W);if(player.x>worldW-95&&boss.alive)say('THE IRON ABBOT BLOCKS THE DOOR.');if(player.x>worldW-24&&!boss.alive){state='win';}
+}
+function hurt(n){if(player.invuln>0)return;player.hp-=n;player.invuln=.9;shake=8;particlesAt(player.x+7,player.y+12,'#ff625e',10);if(player.hp<=0)state='dead'}
+function defeatBoss(){boss.alive=false;dropCoin(boss.x+22,boss.y+20,20);particlesAt(boss.x+22,boss.y+24,'#ffc56c',42);say('IRON ABBOT DEFEATED! THE DOOR IS OPEN.')}
+function drawBG(){const magma=cam>1150;const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,magma?'#30202b':'#29233a');g.addColorStop(.62,magma?'#663a38':'#66505a');g.addColorStop(1,magma?'#c16b42':'#a66e58');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+// tiny stars / smoke flecks
+for(let i=0;i<42;i++){let x=((i*137+23-cam*(.12+(i%3)*.035))%530+530)%530;let y=(i*47)%150;rect(x,y,1+(i%3===0),1,magma?'#ffc07844':'#e6d7dc55')}
+// cafe skyline silhouettes
+const parallax=cam*.36;for(let i=0;i<9;i++){let x=((i*86-parallax)%820+820)%820-25;const h=72+(i*31%70);rect(x,151-h,62,h,'#332832');rect(x+5,158-h,52,5,magma?'#713f35':'#433341');for(let wy=0;wy<3;wy++)for(let wx=0;wx<3;wx++)rect(x+10+wx*14,166-h+wy*21,6,9,magma?'#d9754c':'#d7a977');if(i%3===1){rect(x+16,143-h,30,15,'#874b44');text('CAFÉ',x+31,153-h,7,'#f1c48b','center')}}
+// distant arched cafe windows
+for(let i=0;i<5;i++){let x=((i*155-cam*.52)%720+720)%720-40;rect(x,104,75,68,'#382b35');rect(x+6,110,63,54,'#d58b6655');rect(x+10,114,55,47,magma?'#e77b46':'#e8c58a');rect(x+34,114,4,47,'#523d43');rect(x+10,136,55,4,'#523d43');rect(x+2,104,71,5,'#47333b')}
+// warm lamps
+for(let i=0;i<4;i++){let x=((i*190-cam*.76)%650+650)%650;rect(x,45,2,43,'#382831');rect(x-5,83,12,5,'#5b3738');rect(x-3,88,8,7,'#ffd58c');rect(x-7,91,16,2,'#ffd58c44')}
+// glowing magma fissures in later region
+if(magma){for(let i=0;i<9;i++){let x=((i*76-cam*.8)%520+520)%520;rect(x,202,18,3,'#ffb04e');rect(x+7,205,5,9,'#e56b3d');rect(x-4,212,11,3,'#ffb04e')}}
+}
+function drawWorld(){drawBG();ctx.save();ctx.translate(-Math.floor(cam),0);
+// floor with tiled cafe stone and magma transition
+for(const p of platforms.filter(p=>p.y===GROUND)){rect(p.x,GROUND,p.w,46,'#312a34');for(let x=p.x;x<p.x+p.w;x+=16){let hot=x>1150;rect(x,GROUND,Math.min(15,p.x+p.w-x),4,hot?'#e47043':'#c8906a');rect(x,GROUND+4,Math.min(15,p.x+p.w-x),1,hot?'#87433b':'#755359');if(x%32===0)rect(x+7,GROUND+5,1,15,'#51404a');if((x/16|0)%2===0)rect(x+2,GROUND+11,4,2,hot?'#b6533d':'#5f4b51')}}for(const pit of pits){rect(pit[0],GROUND+2,pit[1]-pit[0],48,'#211821');rect(pit[0]+4,GROUND+7,pit[1]-pit[0]-8,3,cam+pit[0]>1150?'#ff8b45':'#ab534e');rect(pit[0]+10,GROUND+14,pit[1]-pit[0]-20,2,'#642f3a')}
+// visible platforms
+for(const p of platforms.filter(p=>p.y!==GROUND)){rect(p.x,p.y,p.w,p.h,'#4a3c48');rect(p.x,p.y,p.w,3,p.x>1150?'#e27748':'#c58a70');for(let x=p.x+5;x<p.x+p.w;x+=16)rect(x,p.y+5,5,2,'#75606a')}
+// cafe lamps and tables as set dressing
+for(const x of [115,520,720,990,1300,1720,2110,2600]){rect(x,GROUND-28,28,3,'#d6a177');rect(x+3,GROUND-25,3,20,'#644449');rect(x+23,GROUND-25,3,20,'#644449');rect(x+9,GROUND-38,10,10,'#744844');rect(x+12,GROUND-35,3,4,'#ffcb7a')}
+for(const shop of shops){rect(shop.x-17,GROUND-47,34,45,'#573a44');rect(shop.x-11,GROUND-40,22,25,'#d48c68');rect(shop.x-7,GROUND-36,14,21,'#342b36');rect(shop.x-20,GROUND-50,40,5,'#e6ae78');text('SHOP',shop.x,GROUND-54,7,'#ffe7b9','center');rect(shop.x-2,GROUND-67,4,13,'#c89567');rect(shop.x-8,GROUND-69,16,4,'#ffe296');}
+// enemy creatures
+for(const e of enemies)if(e.alive){drawEnemy(e)}
+if(boss.alive)drawBoss();
+drawPlayer();
+for(const d of drops){if(d.bomb){rect(d.x-3,d.y-3,7,7,'#4d3436');rect(d.x-1,d.y-5,3,2,'#ffc879')}else{rect(d.x-3,d.y-4,7,7,'#ffcf55');rect(d.x-1,d.y-2,3,3,'#fff0a3')}}
+for(const p of particles){ctx.globalAlpha=clamp(p.life/p.max,0,1);rect(p.x,p.y,p.size,p.size,p.color)}ctx.globalAlpha=1;
+ctx.restore();}
+function drawEnemy(e){const hot=e.level||e.x>1150, body=hot?'#b9513c':'#75827e', light=hot?'#ef7842':'#aab4a8',dark=hot?'#702f39':'#47545a';const x=Math.round(e.x),y=Math.round(e.y);ctx.globalAlpha=e.hit?0.55:1;
+rect(x+3,y+7,e.w-6,e.h-8,body);rect(x+5,y+2,e.w-10,7,light);rect(x+1,y+11,4,8,dark);rect(x+e.w-5,y+12,4,7,dark);rect(x+5,y+e.h-3,5,4,dark);rect(x+e.w-10,y+e.h-3,5,4,dark);rect(x+(e.dir>0?e.w-7:4),y+9,2,3,hot?'#ffcf73':'#e9d8a1');rect(x+7,y+14,3,2,hot?'#ff9850':'#d8dcbb');if(e.type==='brute'){rect(x-2,y+7,6,5,dark);rect(x+e.w-4,y+7,6,5,dark);rect(x+7,y-2,7,4,light);rect(x+5,y+17,3,3,hot?'#ff8b4b':'#c4b6a1')}ctx.globalAlpha=1}
+function drawBoss(){const b=boss,x=Math.round(b.x),y=Math.round(b.y),hot=b.hp<b.maxHp/2;ctx.globalAlpha=b.hit?.6:1;rect(x+7,y+12,30,38,hot?'#a84839':'#59666a');rect(x+4,y+5,36,13,hot?'#cc5b3c':'#83908b');rect(x+10,y,25,14,hot?'#ba5038':'#707e7d');rect(x+2,y+17,9,24,'#44444d');rect(x+34,y+17,9,24,'#44444d');rect(x+7,y+42,13,11,'#3f424b');rect(x+25,y+42,13,11,'#3f424b');rect(x+15,y+7,5,3,hot?'#ffbd50':'#a5e1d3');rect(x+29,y+7,5,3,hot?'#ffbd50':'#a5e1d3');rect(x+19,y+18,7,12,hot?'#f5783e':'#c4a878');rect(x+6,y+20,5,8,hot?'#e67c4c':'#9aa69c');rect(x+33,y+20,5,8,hot?'#e67c4c':'#9aa69c');ctx.globalAlpha=1;
+// floating boss meter
+rect(2890,GROUND-73,95,5,'#241d26');rect(2891,GROUND-72,93*Math.max(0,b.hp/b.maxHp),3,'#dd7650');text('IRON ABBOT',2937,GROUND-77,7,'#f6d5aa','center')}
+function drawPlayer(){const p=player,x=Math.round(p.x),y=Math.round(p.y);ctx.globalAlpha=p.invuln>0&&Math.floor(gameTime*18)%2===0?.35:1;
+// scarf
+rect(x+(p.face>0?1:10),y+7,6,4,'#b54842');rect(x+(p.face>0?-4:14),y+9,7,3,'#da6250');
+// jacket / face
+rect(x+4,y+5,8,8,'#e7b78a');rect(x+3,y+13,10,10,'#42616a');rect(x+4,y+21,4,6,'#293943');rect(x+9,y+21,4,6,'#293943');rect(x+5,y+8,2,2,'#302b38');rect(x+10,y+8,2,2,'#302b38');rect(x+2,y+14,3,7,'#bd886f');rect(x+12,y+14,3,7,'#bd886f');
+// katana color changes by upgrade
+const blade=['#d9d7cb','#7ad1d5','#d087ff','#ffc857','#f58a53','#fb4c54'][Math.min(5,p.katana-1)];if(p.attackT>0){rect(x+(p.face>0?13:-20),y+12,22,3,blade);rect(x+(p.face>0?31:-22),y+10,3,7,'#fff0b5');}else{rect(x+(p.face>0?14:-2),y+7,3,14,blade);rect(x+(p.face>0?12:-3),y+18,6,2,'#bd8054')}
+if(p.specialT>0){ctx.strokeStyle='#a8f4ff';ctx.globalAlpha=.72;ctx.lineWidth=2;ctx.beginPath();ctx.arc(x+7,y+14,15+Math.sin(gameTime*30)*2,0,Math.PI*2);ctx.stroke()}ctx.globalAlpha=1}
+function panel(x,y,w,h){rect(x+3,y+3,w,h,'#120f17aa');rect(x,y,w,h,'#29202a');rect(x,y,w,2,'#d59b72');rect(x+2,y+2,w-4,h-4,'#352932')}
+function drawHUD(){panel(8,8,194,44);text('LAST CALL  /  '+(cam>1150?'EMBER ROAST':'THE OLD CAFE'),16,19,7,'#e4b782');text('HP',16,33,7,'#f8d7b2');for(let i=0;i<player.maxHp;i++){rect(35+i*12,25,9,8,i<player.hp?'#e85b55':'#65454a');if(i<player.hp)rect(37+i*12,26,3,2,'#ffa28a')}text('G '+player.coins,111,33,8,'#ffdc79');text('BLADE '+('✦'.repeat(Math.min(5,player.katana))),16,46,7,'#d4e5e3');text('ARC '+player.specials+'  BOMB '+player.bombs,110,46,7,'#a8e7f2');rect(214,12,168,4,'#382c38');rect(214,12,168*player.x/worldW,4,'#ddb07e');rect(213+168*player.x/worldW,10,3,8,'#fff0bc');text('SERVICE EXIT',382,18,6,'#ddc9ad');text('A/D or ← → MOVE   SPACE DOUBLE JUMP   J SLASH   K ARC   Q BOMB   E SHOP',W/2,263,6,'#f4dbc0','center');if(toastTime>0){panel(115,59,250,20);text(toast,W/2,72,8,'#fff0c8','center')}}
+function drawShop(){rect(0,0,W,H,'#100d16bb');panel(54,48,372,169);text('THE NIGHT WINDOW',W/2,68,14,'#f6d29a','center');text('A little upgrade before the next rush.',W/2,84,8,'#c7afb1','center');const offers=[{x:69,title:'TEMPER BLADE',detail:'More katana damage',price:20+player.katana*12,color:'#e6ab74'},{x:190,title:'MOON-CLEAVE',detail:'Wide radius burst',price:24,color:'#83d9e3'},{x:311,title:'CAFE BOMB',detail:'Big blast damage',price:12,color:'#e7835c'}];for(const o of offers){rect(o.x,101,100,86,'#201923');rect(o.x,101,100,2,o.color);text(o.title,o.x+50,119,7,o.color,'center');text(o.detail,o.x+50,135,6,'#eadac8','center');text(o.price+' G',o.x+50,155,9,'#ffdf80','center');rect(o.x+25,163,50,16,'#75443f');text('BUY',o.x+50,174,7,'#fff0d6','center')}text('CLICK AN OFFER  ·  E / SPACE TO LEAVE',W/2,204,7,'#d6c1b6','center');text('COINS: '+player.coins,W/2,229,9,'#ffdf80','center')}
+function drawTitle(){drawBG();rect(0,0,W,H,'#100d17aa');panel(47,30,386,208);text('A NOCTURNE PLATFORMER',W/2,55,8,'#e5ad7d','center');text('LAST CALL',W/2,95,31,'#f5e6ca','center');text('STONE  &  STEAM',W/2,114,11,'#eb875a','center');const yy=143+Math.sin(gameTime*3)*2;rect(224,yy,12,20,'#47636a');rect(226,yy-7,9,8,'#e4b28b');rect(237,yy+1,19,3,'#d9d8ca');rect(218,yy+1,8,3,'#c24e44');rect(229,yy+20,4,8,'#253541');rect(235,yy+20,4,8,'#253541');text('A haunted cafe. Stone things in the kitchen.',W/2,181,8,'#f1dbc4','center');text('RUN  ·  DOUBLE JUMP  ·  CUT A PATH TO THE EXIT',W/2,197,7,'#cbb7ba','center');text('PRESS ENTER OR TAP TO BEGIN',W/2,221,9,'#ffdc88','center');text('A / D MOVE    SPACE JUMP    J KATANA    K SPECIAL',W/2,252,6,'#c5b7b7','center')}
+function drawEnd(win){rect(0,0,W,H,'#120f18dd');panel(65,67,350,137);text(win?'LAST CALL':'THE CAFE CLAIMS ANOTHER',W/2,104,17,win?'#ffdc91':'#f08d73','center');text(win?'The Iron Abbot is quiet. Dawn can wait.':'One more run. The blade remembers.',W/2,131,8,'#e1ccbd','center');text('COINS '+player.coins+'   ·   BLADE LEVEL '+player.katana,W/2,154,8,'#ffdc79','center');text('PRESS ENTER OR TAP TO '+(win?'PLAY AGAIN':'RETRY'),W/2,184,8,'#f5e8ce','center')}
+function draw(){ctx.save();if(shake>0)ctx.translate(rnd(-shake,shake),rnd(-shake,shake));if(state==='title'){drawTitle()}else{drawWorld();drawHUD();if(shopOpen)drawShop();if(state==='pause'){rect(0,0,W,H,'#100d16aa');panel(145,91,190,85);text('PAUSED',W/2,122,16,'#ffe0a6','center');text('ESC TO RETURN',W/2,146,8,'#e6cabe','center')}if(state==='dead'||state==='win')drawEnd(state==='win')}ctx.restore()}
+function loop(t){if(!running)return;const dt=Math.min(.034,(t-(last||t))/1000);last=t;update(dt);draw();for(const k in pressed)pressed[k]=false;if(state==='play'||state==='dead'||state==='win'||state==='pause')requestAnimationFrame(loop);else running=false}
+requestAnimationFrame(t=>{last=t;draw()});
+</script></body></html>
